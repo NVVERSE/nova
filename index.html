@@ -1,0 +1,61 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VIP Casino - Fairness Check</title>
+<style>
+:root{--bg:#090a0c;--panel:#16171a;--gold:#e1bb60;--text:#f4f0e2;--muted:#b4ae9d;--win:#78e0a0;--loss:#f07880}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,Segoe UI,Roboto,sans-serif;padding:18px;max-width:760px;margin:auto}
+h1{color:var(--gold);font-size:22px;border-bottom:2px solid #68562f;padding-bottom:10px}
+label{display:block;margin:12px 0 4px;color:var(--muted);font-size:13px}
+input,select,textarea{width:100%;padding:11px;background:var(--panel);border:1px solid #68562f;border-radius:10px;color:var(--text);font-size:15px;font-family:inherit}
+textarea{min-height:70px}button{margin-top:16px;width:100%;padding:14px;background:var(--gold);color:#111;border:0;border-radius:12px;font-weight:700;font-size:16px}
+.box{background:var(--panel);border:1px solid #68562f;border-radius:12px;padding:14px;margin-top:16px;word-break:break-all;font-size:14px;line-height:1.5}
+.ok{color:var(--win);font-weight:700}.bad{color:var(--loss);font-weight:700}small{color:var(--muted)}
+</style></head><body>
+<h1>VIP CASINO &bull; FAIRNESS CHECK</h1>
+<small>Everything is calculated in your browser. Nothing is sent anywhere.</small>
+<label>Game</label>
+<select id="game"><option>limbo</option><option>mines</option><option>tower</option><option>roulette</option><option>coinflip</option><option>slots</option><option>blackjack</option><option>dicejack</option><option value="draws">dice / bowl / basket / dart / football / sicbo / predict / royale (bot throws)</option></select>
+<label>Server seed (revealed after the bet)</label><input id="ss">
+<label>Committed hash (shown to you before the bet)</label><input id="hash">
+<label>Client seed</label><input id="cs">
+<label>Nonce</label><input id="n" value="0">
+<label>Result recorded by the bot (JSON from /check, optional)</label><textarea id="claim"></textarea>
+<button onclick="run()">VERIFY</button>
+<div class="box" id="out">Fill the fields (or open the link from the bot) and press VERIFY.</div>
+<script>
+const enc=new TextEncoder();
+async function sha256hex(s){const b=await crypto.subtle.digest("SHA-256",enc.encode(s));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("")}
+async function hmac(key,msg){const k=await crypto.subtle.importKey("raw",enc.encode(key),{name:"HMAC",hash:"SHA-256"},false,["sign"]);return new Uint8Array(await crypto.subtle.sign("HMAC",k,enc.encode(msg)))}
+async function rnd(c){const b=await hmac(c.ss,c.cs+":"+c.n+":"+c.i);c.i++;let v=0;for(let k=0;k<6;k++)v=v*256+b[k];return v/281474976710656}
+const CFG={easy:[4,1],normal:[3,1],hard:[2,1],extreme:[3,2]};
+async function pick(c,size,count){const pool=[...Array(size).keys()];for(let i=0;i<count;i++){const j=i+Math.floor((await rnd(c))*(size-i));[pool[i],pool[j]]=[pool[j],pool[i]]}return pool.slice(0,count).sort((a,b)=>a-b)}
+async function compute(game,c,claim){
+ if(claim&&claim.maxv&&claim.draws){const d=[];for(let i=0;i<claim.draws.length;i++)d.push(1+Math.floor((await rnd(c))*claim.maxv));return {draws:d,maxv:claim.maxv}}
+ if(game==="limbo"){const f=await rnd(c);let r=Math.floor(0.96/(1-f)*100)/100;r=Math.min(1000000,Math.max(1,r));return {roll:r}}
+ if(game==="roulette")return {n:Math.floor((await rnd(c))*37)};
+ if(game==="coinflip")return {side:(await rnd(c))<0.5?"heads":"tails"};
+ if(game==="slots"){const r=[];for(let i=0;i<3;i++)r.push(Math.floor((await rnd(c))*6));return {reels:r}}
+ if(game==="mines"){const b=(claim&&claim.bombs)||3;return {mines:await pick(c,25,b),bombs:b}}
+ if(game==="tower"){const diff=(claim&&claim.diff)||"easy";const [cols,bombs]=CFG[diff]||CFG.easy;const rows=[];for(let f=0;f<8;f++)rows.push(await pick(c,cols,bombs));return {diff:diff,rows:rows}}
+ if(game==="blackjack"||game==="dicejack"){const m=game==="dicejack"?6:11;const n=(claim&&claim.draws&&claim.draws.length)||4;const d=[];for(let i=0;i<n;i++)d.push(1+Math.floor((await rnd(c))*m));return {draws:d}}
+ return null}
+async function run(){
+ const out=document.getElementById("out");const ss=document.getElementById("ss").value.trim();const cs=document.getElementById("cs").value.trim();
+ const n=document.getElementById("n").value.trim();const hash=document.getElementById("hash").value.trim().toLowerCase();
+ let game=document.getElementById("game").value;let claim=null;const raw=document.getElementById("claim").value.trim();
+ try{if(raw)claim=JSON.parse(raw)}catch(e){out.innerHTML='<span class="bad">Recorded result is not valid JSON</span>';return}
+ let h="";const hh=await sha256hex(ss);
+ h+=hash?(hh===hash?'<div class="ok">&#10003; The server seed matches the hash that was committed before the bet.</div>':'<div class="bad">&#10007; Seed does NOT match the committed hash!</div>'):'<div>SHA-256 of the seed: '+hh+'</div>';
+ const res=await compute(game,{ss:ss,cs:cs,n:n,i:0},claim);
+ if(!res){out.innerHTML=h+'<div class="bad">This game is not seed-based.</div>';return}
+ h+='<div style="margin-top:10px">Recomputed result:<br><b>'+JSON.stringify(res)+'</b></div>';
+ if(claim){let ok=true;for(const k in claim){if(k in res&&JSON.stringify(res[k])!==JSON.stringify(claim[k]))ok=false}
+  h+=ok?'<div class="ok" style="margin-top:10px">&#10003; MATCHES the result the bot recorded. This bet was fair.</div>':'<div class="bad" style="margin-top:10px">&#10007; DOES NOT MATCH the recorded result!</div>'}
+ out.innerHTML=h}
+(function(){const q=new URLSearchParams(location.search);
+ if(q.get("game")){const g=document.getElementById("game");const want=q.get("game");const claim=q.get("claim")||"";
+  let val=want;try{const c=JSON.parse(claim);if(c&&c.maxv&&c.draws)val="draws"}catch(e){}
+  for(const o of g.options){if(o.value===val||o.text===val)g.value=o.value}
+  document.getElementById("ss").value=q.get("ss")||"";document.getElementById("cs").value=q.get("cs")||"";
+  document.getElementById("n").value=q.get("n")||"0";document.getElementById("hash").value=q.get("hash")||"";
+  document.getElementById("claim").value=claim;if(q.get("ss"))run()}})();
+</script></body></html>
